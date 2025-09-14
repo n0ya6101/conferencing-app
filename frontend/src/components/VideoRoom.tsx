@@ -23,7 +23,7 @@ export default function VideoRoom() {
     setDrawingData(prev => [...prev, data]);
   };
 
-  const socket = useWebSocket(state.roomId, userInfo, (message) => {
+  const { socket, sendMessage } = useWebSocket(state.roomId, userInfo, (message) => {
     if (message.type === 'whiteboard-draw') {
         handleDraw(message.data);
     } else if (handleSignalRef.current) {
@@ -40,18 +40,38 @@ export default function VideoRoom() {
   useEffect(() => {
     const stored = sessionStorage.getItem('userInfo');
     if (stored) {
-      setUserInfo(JSON.parse(stored));
+      const info = JSON.parse(stored);
+      setUserInfo(info);
+      if (!state.currentUser) {
+        dispatch({ 
+          type: 'SET_CURRENT_USER', 
+          payload: { 
+            id: 'temp-' + Date.now(), 
+            name: info.name, 
+            role: info.role, 
+            isAudioMuted: false, 
+            isVideoOn: true, 
+            isScreenSharing: false, 
+            isWhiteboardActive: false 
+          } 
+        });
+      }
     }
   }, []);
   
   const sendDrawData = useCallback((data: DrawData) => {
-      if(socket?.readyState === WebSocket.OPEN) {
-          socket.send(JSON.stringify({
-              type: 'whiteboard-draw',
-              data,
-          }));
-      }
-  }, [socket]);
+    // Send via WebSocket
+    sendMessage({
+      type: 'whiteboard-draw',
+      data,
+    });
+    
+    // Also send via data channel for faster transmission
+    webrtc.sendDataToAll({
+      type: 'whiteboard-draw',
+      data,
+    });
+  }, [sendMessage, webrtc]);
 
   if (!userInfo || !state.currentUser) {
     return (
@@ -77,7 +97,7 @@ export default function VideoRoom() {
           </div>
           <div className="flex items-center space-x-4">
             <div className="text-sm text-gray-400">
-              {state.users.length + 1} participant{state.users.length !== 0 ? 's' : ''}
+              {state.users.length + 1} participant{state.users.length + 1 !== 1 ? 's' : ''}
             </div>
             <button
               onClick={() => setShowChat(!showChat)}
@@ -109,7 +129,7 @@ export default function VideoRoom() {
 
         {showChat && (
           <div className="w-80 bg-gray-800 border-l border-gray-700">
-            <Chat />
+            <Chat socket={socket} sendMessage={sendMessage} />
           </div>
         )}
       </div>

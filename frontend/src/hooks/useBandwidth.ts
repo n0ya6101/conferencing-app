@@ -3,6 +3,13 @@
 import { useState, useEffect, useRef } from 'react';
 import { BandwidthStats } from '@/types';
 
+// Global reference to peer connections
+declare global {
+  interface Window {
+    peerConnections: { [key: string]: RTCPeerConnection };
+  }
+}
+
 export function useBandwidth() {
   const [stats, setStats] = useState<BandwidthStats>({
     download: { bytesReceived: 0, speed: 0 },
@@ -23,8 +30,7 @@ export function useBandwidth() {
     const updateStats = async () => {
       try {
         // Get all RTCPeerConnection instances from the global scope
-        // This is a simplified approach - in a real app, you'd pass the connections
-        const connections = (window as any).peerConnections || {};
+        const connections = window.peerConnections || {};
         
         let totalBytesReceived = 0;
         let totalBytesSent = 0;
@@ -35,10 +41,10 @@ export function useBandwidth() {
             const stats = await connection.getStats();
             
             stats.forEach((report: any) => {
-              if (report.type === 'inbound-rtp' && report.mediaType === 'video') {
+              if (report.type === 'inbound-rtp') {
                 totalBytesReceived += report.bytesReceived || 0;
               }
-              if (report.type === 'outbound-rtp' && report.mediaType === 'video') {
+              if (report.type === 'outbound-rtp') {
                 totalBytesSent += report.bytesSent || 0;
               }
             });

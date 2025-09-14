@@ -4,10 +4,14 @@ import { useState, useEffect, useRef } from 'react';
 import { useRoom } from '@/context/RoomContext';
 import { ChatMessage } from '@/types';
 
-export default function Chat() {
+interface ChatProps {
+  socket: WebSocket | null;
+  sendMessage: (message: any) => void;
+}
+
+export default function Chat({ socket, sendMessage }: ChatProps) {
   const { state } = useRoom();
   const [message, setMessage] = useState('');
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const scrollToBottom = () => {
@@ -16,7 +20,7 @@ export default function Chat() {
 
   useEffect(() => {
     scrollToBottom();
-  }, [messages]);
+  }, [state.messages]);
 
   const handleSend = () => {
     if (!message.trim() || !state.currentUser) return;
@@ -29,10 +33,13 @@ export default function Chat() {
       timestamp: Date.now(),
     };
 
-    setMessages(prev => [...prev, newMessage]);
-    setMessage('');
+    // Send via WebSocket
+    sendMessage({
+      type: 'chat-message',
+      data: newMessage
+    });
 
-    // TODO: Send via WebSocket
+    setMessage('');
   };
 
   const formatTime = (timestamp: number) => {
@@ -51,13 +58,13 @@ export default function Chat() {
 
       {/* Messages */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
-        {messages.length === 0 ? (
+        {state.messages.length === 0 ? (
           <div className="text-center text-gray-400 py-8">
             <p>No messages yet</p>
             <p className="text-sm mt-2">Start a conversation!</p>
           </div>
         ) : (
-          messages.map((msg) => (
+          state.messages.map((msg) => (
             <div key={msg.id} className="bg-gray-700 rounded-lg p-3">
               <div className="flex items-center justify-between mb-1">
                 <span className="font-medium text-white text-sm">

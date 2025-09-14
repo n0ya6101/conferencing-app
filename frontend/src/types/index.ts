@@ -37,7 +37,7 @@ export type StreamType = 'video' | 'screen' | 'whiteboard';
 
 // Add the new 'whiteboard-draw' type
 export interface SignalingMessage {
-  type: 'offer' | 'answer' | 'ice-candidate' | 'join-room' | 'leave-room' | 'user-joined' | 'user-left' | 'room-joined' | 'whiteboard-draw';
+  type: 'offer' | 'answer' | 'chat-message' | 'ice-candidate' | 'join-room' | 'leave-room' | 'user-joined' | 'user-left' | 'room-joined' | 'whiteboard-draw';
   data: any;
   userId?: string;
   roomId?: string;

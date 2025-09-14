@@ -7,11 +7,12 @@ import { SignalingMessage, User } from '@/types';
 export function useWebSocket(
   roomId: string,
   userInfo: { name: string; role: 'student' | 'teacher' } | null,
-  onSignal: (message: SignalingMessage) => void // Callback to handle signaling messages in useWebRTC
+  onSignal: (message: SignalingMessage) => void
 ) {
   const [socket, setSocket] = useState<WebSocket | null>(null);
   const { dispatch } = useRoom();
   const reconnectTimeoutRef = useRef<NodeJS.Timeout>();
+  const messageQueue = useRef<any[]>([]);
 
   const connect = () => {
     try {
@@ -20,6 +21,12 @@ export function useWebSocket(
       ws.onopen = () => {
         console.log('WebSocket connected');
         dispatch({ type: 'SET_CONNECTED', payload: true });
+
+        // Send any queued messages
+        while (messageQueue.current.length > 0) {
+          const message = messageQueue.current.shift();
+          ws.send(JSON.stringify(message));
+        }
 
         if (userInfo) {
           const message: SignalingMessage = {
@@ -62,12 +69,25 @@ export function useWebSocket(
     }
   };
 
+  const sendMessage = (message: any) => {
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify(message));
+    } else {
+      // Queue message if socket is not ready
+      messageQueue.current.push(message);
+    }
+  };
+
   const handleMessage = (message: SignalingMessage) => {
     switch (message.type) {
       case 'room-joined':
         dispatch({ type: 'SET_CURRENT_USER', payload: message.data.currentUser });
-        message.data.users.forEach((user: User) => {
-            dispatch({ type: 'ADD_USER', payload: user });
+        // Ensure users is an array
+        const users = Array.isArray(message.data.users) 
+          ? message.data.users 
+          : Object.values(message.data.users || {});
+        users.forEach((user: User) => {
+          dispatch({ type: 'ADD_USER', payload: user });
         });
         break;
       case 'user-joined':
@@ -79,7 +99,13 @@ export function useWebSocket(
       case 'offer':
       case 'answer':
       case 'ice-candidate':
-        onSignal(message); // Pass signaling messages to useWebRTC
+        onSignal(message);
+        break;
+      case 'whiteboard-draw':
+        onSignal(message);
+        break;
+      case 'chat-message':
+        dispatch({ type: 'ADD_MESSAGE', payload: message.data });
         break;
       default:
         console.log('Unhandled message type:', message.type);
@@ -101,5 +127,8 @@ export function useWebSocket(
     };
   }, [userInfo, roomId]);
 
-  return socket;
+  return {
+    socket,
+    sendMessage
+  };
 }
