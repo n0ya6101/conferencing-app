@@ -1,0 +1,22 @@
+{
+  "name": "video-conference-backend",
+  "version": "1.0.0",
+  "description": "WebSocket signaling server for video conference app",
+  "main": "server.js",
+  "scripts": {
+  "start": "node dist/server.js",
+  "dev": "ts-node --transpile-only server.ts",
+  "build": "tsc"
+  },
+  "dependencies": {
+    "ws": "^8.14.0",
+    "uuid": "^9.0.0"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.5.0",
+    "@types/uuid": "^9.0.0",
+    "@types/node": "^20.0.0",
+    "typescript": "^5.1.0",
+    "ts-node": "^10.9.0"
+  }
+}
