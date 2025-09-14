@@ -35,9 +35,21 @@ export interface BandwidthStats {
 
 export type StreamType = 'video' | 'screen' | 'whiteboard';
 
+// Add the new 'whiteboard-draw' type
 export interface SignalingMessage {
-  type: 'offer' | 'answer' | 'ice-candidate' | 'join-room' | 'leave-room' | 'user-joined' | 'user-left';
+  type: 'offer' | 'answer' | 'ice-candidate' | 'join-room' | 'leave-room' | 'user-joined' | 'user-left' | 'room-joined' | 'whiteboard-draw';
   data: any;
   userId?: string;
   roomId?: string;
+}
+
+// Define the structure for whiteboard drawing data
+export interface DrawData {
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+    color: string;
+    lineWidth: number;
+    tool: 'pen' | 'eraser';
 }

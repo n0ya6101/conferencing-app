@@ -1,99 +1,108 @@
 'use client';
 
-import { useRef, useEffect, useState, useCallback } from 'react';
+import { useRef, useEffect, useState, useCallback, RefObject } from 'react';
+import { DrawData } from '@/types';
 
-export default function Whiteboard() {
+interface WhiteboardProps {
+  socket: WebSocket | null;
+  onDraw: (data: DrawData) => void;
+  initialDrawingData: DrawData[];
+}
+
+export default function Whiteboard({ socket, onDraw, initialDrawingData }: WhiteboardProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [tool, setTool] = useState<'pen' | 'eraser'>('pen');
-  const [color, setColor] = useState('#000000');
+  const [color, setColor] = useState('#FFFFFF');
   const [lineWidth, setLineWidth] = useState(2);
-  
-  const startDrawing = useCallback((e: React.MouseEvent) => {
-    setIsDrawing(true);
+  const lastPosition = useRef<{ x: number; y: number } | null>(null);
+
+  const getCanvasContext = () => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-  }, []);
-
-  const draw = useCallback((e: React.MouseEvent) => {
-    if (!isDrawing) return;
-
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-
-    ctx.lineWidth = lineWidth;
-    ctx.lineCap = 'round';
-
-    if (tool === 'pen') {
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.strokeStyle = color;
-    } else {
-      ctx.globalCompositeOperation = 'destination-out';
-    }
-
-    ctx.lineTo(x, y);
-    ctx.stroke();
-  }, [isDrawing, tool, color, lineWidth]);
-
-  const stopDrawing = useCallback(() => {
-    setIsDrawing(false);
-  }, []);
-
-  const clearCanvas = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    return canvas ? canvas.getContext('2d') : null;
   };
+
+  const drawLine = useCallback((data: DrawData) => {
+    const ctx = getCanvasContext();
+    if (!ctx) return;
+    
+    ctx.beginPath();
+    ctx.moveTo(data.x0, data.y0);
+    ctx.lineTo(data.x1, data.y1);
+    ctx.strokeStyle = data.tool === 'eraser' ? '#000000' : data.color; 
+    ctx.lineWidth = data.lineWidth;
+    ctx.lineCap = 'round';
+    ctx.globalCompositeOperation = data.tool === 'eraser' ? 'destination-out' : 'source-over';
+    ctx.stroke();
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    const ctx = getCanvasContext();
+    if(!ctx) return;
 
-    // Set canvas size
     const resizeCanvas = () => {
-      const rect = canvas.getBoundingClientRect();
-      canvas.width = rect.width;
-      canvas.height = rect.height;
-      
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.fillStyle = 'white';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-      }
+        const parent = canvas.parentElement;
+        if(parent) {
+            canvas.width = parent.clientWidth;
+            canvas.height = parent.clientHeight;
+            ctx.fillStyle = '#000000'; // Set background to black
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            // Redraw existing lines
+            initialDrawingData.forEach(drawLine);
+        }
     };
-
+    
     resizeCanvas();
     window.addEventListener('resize', resizeCanvas);
+    return () => window.removeEventListener('resize', resizeCanvas);
+  }, [initialDrawingData, drawLine]);
+  
+  const startDrawing = (e: React.MouseEvent) => {
+    const { offsetX, offsetY } = e.nativeEvent;
+    setIsDrawing(true);
+    lastPosition.current = { x: offsetX, y: offsetY };
+  };
 
-    return () => {
-      window.removeEventListener('resize', resizeCanvas);
+  const draw = (e: React.MouseEvent) => {
+    if (!isDrawing || !lastPosition.current) return;
+    const { offsetX, offsetY } = e.nativeEvent;
+    
+    const drawData: DrawData = {
+        x0: lastPosition.current.x,
+        y0: lastPosition.current.y,
+        x1: offsetX,
+        y1: offsetY,
+        color,
+        lineWidth,
+        tool,
     };
-  }, []);
+
+    drawLine(drawData); // Draw locally
+    onDraw(drawData); // Send to others
+    
+    lastPosition.current = { x: offsetX, y: offsetY };
+  };
+
+  const stopDrawing = () => {
+    setIsDrawing(false);
+    lastPosition.current = null;
+  };
+  
+  const clearCanvas = () => {
+      const ctx = getCanvasContext();
+      if(!ctx || !canvasRef.current) return;
+      ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, canvasRef.current.width, canvasRef.current.height);
+      
+  };
+
 
   return (
-    <div className="h-full flex flex-col bg-white rounded-lg">
-      {/* Whiteboard Toolbar */}
+    <div className="h-full w-full flex flex-col bg-black rounded-lg">
+      {/* Toolbar */}
       <div className="flex items-center justify-between p-4 bg-gray-100 border-b">
         <div className="flex items-center space-x-4">
           <div className="flex space-x-2">
@@ -150,12 +159,11 @@ export default function Whiteboard() {
           Clear
         </button>
       </div>
-
       {/* Canvas */}
-      <div className="flex-1">
+      <div className="flex-1 relative">
         <canvas
           ref={canvasRef}
-          className="w-full h-full cursor-crosshair"
+          className="absolute top-0 left-0"
           onMouseDown={startDrawing}
           onMouseMove={draw}
           onMouseUp={stopDrawing}

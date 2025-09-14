@@ -2,9 +2,13 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useRoom } from '@/context/RoomContext';
-import { SignalingMessage } from '@/types';
+import { SignalingMessage, User } from '@/types';
 
-export function useWebSocket(roomId: string, userInfo: { name: string; role: 'student' | 'teacher' } | null) {
+export function useWebSocket(
+  roomId: string,
+  userInfo: { name: string; role: 'student' | 'teacher' } | null,
+  onSignal: (message: SignalingMessage) => void // Callback to handle signaling messages in useWebRTC
+) {
   const [socket, setSocket] = useState<WebSocket | null>(null);
   const { dispatch } = useRoom();
   const reconnectTimeoutRef = useRef<NodeJS.Timeout>();
@@ -12,11 +16,11 @@ export function useWebSocket(roomId: string, userInfo: { name: string; role: 'st
   const connect = () => {
     try {
       const ws = new WebSocket(`ws://localhost:8080`);
-      
+
       ws.onopen = () => {
         console.log('WebSocket connected');
         dispatch({ type: 'SET_CONNECTED', payload: true });
-        
+
         if (userInfo) {
           const message: SignalingMessage = {
             type: 'join-room',
@@ -24,7 +28,7 @@ export function useWebSocket(roomId: string, userInfo: { name: string; role: 'st
           };
           ws.send(JSON.stringify(message));
         }
-        
+
         setSocket(ws);
       };
 
@@ -41,7 +45,7 @@ export function useWebSocket(roomId: string, userInfo: { name: string; role: 'st
         console.log('WebSocket disconnected');
         dispatch({ type: 'SET_CONNECTED', payload: false });
         setSocket(null);
-        
+
         // Attempt to reconnect after 3 seconds
         reconnectTimeoutRef.current = setTimeout(() => {
           if (userInfo) {
@@ -53,7 +57,6 @@ export function useWebSocket(roomId: string, userInfo: { name: string; role: 'st
       ws.onerror = (error) => {
         console.error('WebSocket error:', error);
       };
-
     } catch (error) {
       console.error('Failed to connect WebSocket:', error);
     }
@@ -61,11 +64,22 @@ export function useWebSocket(roomId: string, userInfo: { name: string; role: 'st
 
   const handleMessage = (message: SignalingMessage) => {
     switch (message.type) {
+      case 'room-joined':
+        dispatch({ type: 'SET_CURRENT_USER', payload: message.data.currentUser });
+        message.data.users.forEach((user: User) => {
+            dispatch({ type: 'ADD_USER', payload: user });
+        });
+        break;
       case 'user-joined':
         dispatch({ type: 'ADD_USER', payload: message.data });
         break;
       case 'user-left':
         dispatch({ type: 'REMOVE_USER', payload: message.data.userId });
+        break;
+      case 'offer':
+      case 'answer':
+      case 'ice-candidate':
+        onSignal(message); // Pass signaling messages to useWebRTC
         break;
       default:
         console.log('Unhandled message type:', message.type);
@@ -87,5 +101,5 @@ export function useWebSocket(roomId: string, userInfo: { name: string; role: 'st
     };
   }, [userInfo, roomId]);
 
-return socket;
+  return socket;
 }

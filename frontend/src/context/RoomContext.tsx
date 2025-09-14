@@ -16,7 +16,7 @@ type RoomAction =
   | { type: 'SET_CURRENT_USER'; payload: User }
   | { type: 'ADD_USER'; payload: User }
   | { type: 'REMOVE_USER'; payload: string }
-  | { type: 'UPDATE_USER'; payload: User }
+  | { type: 'UPDATE_USER'; payload: Partial<User> & { id: string } }
   | { type: 'ADD_MESSAGE'; payload: ChatMessage }
   | { type: 'SET_ACTIVE_STREAM'; payload: StreamType | null }
   | { type: 'SET_CONNECTED'; payload: boolean };
@@ -35,13 +35,23 @@ const roomReducer = (state: RoomState, action: RoomAction): RoomState => {
     case 'SET_CURRENT_USER':
       return { ...state, currentUser: action.payload };
     case 'ADD_USER':
+      // Prevent adding duplicate users
+      if (state.users.some(u => u.id === action.payload.id)) {
+        return state;
+      }
       return { ...state, users: [...state.users, action.payload] };
     case 'REMOVE_USER':
       return { ...state, users: state.users.filter(user => user.id !== action.payload) };
     case 'UPDATE_USER':
+      const isUpdatingCurrentUser = state.currentUser?.id === action.payload.id;
       return {
         ...state,
-        users: state.users.map(user => user.id === action.payload.id ? action.payload : user)
+        currentUser: (isUpdatingCurrentUser && state.currentUser)
+          ? { ...state.currentUser, ...action.payload }
+          : state.currentUser,
+        users: state.users.map(user =>
+          user.id === action.payload.id ? { ...user, ...action.payload } : user
+        )
       };
     case 'ADD_MESSAGE':
       return { ...state, messages: [...state.messages, action.payload] };

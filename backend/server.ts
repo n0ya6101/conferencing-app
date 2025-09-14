@@ -1,12 +1,10 @@
-import {WebSocket,WebSocketServer} from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 import { v4 as uuidv4 } from 'uuid';
 import { Room, User, WebSocketMessage } from './types';
-
 
 const PORT = process.env.PORT || 8080;
 const wss = new WebSocketServer({ port: Number(PORT) });
 
-// Store rooms and connections
 const rooms = new Map<string, Room>();
 const connections = new Map<WebSocket, { userId: string; roomId: string }>();
 
@@ -34,12 +32,14 @@ wss.on('connection', (ws: WebSocket) => {
 });
 
 function handleMessage(ws: WebSocket, message: WebSocketMessage) {
+  const connection = connections.get(ws);
+
   switch (message.type) {
     case 'join-room':
       handleJoinRoom(ws, message);
       break;
     case 'leave-room':
-      handleLeaveRoom(ws, message);
+      handleLeaveRoom(ws);
       break;
     case 'offer':
     case 'answer':
@@ -47,10 +47,16 @@ function handleMessage(ws: WebSocket, message: WebSocketMessage) {
       handleSignalingMessage(ws, message);
       break;
     case 'chat-message':
-      handleChatMessage(ws, message);
+      if (connection) handleChatMessage(connection, message);
       break;
     case 'user-update':
-      handleUserUpdate(ws, message);
+      if (connection) handleUserUpdate(connection, message);
+      break;
+    // Add new case for whiteboard drawing
+    case 'whiteboard-draw':
+      if (connection) {
+        broadcastToRoom(connection.roomId, message, connection.userId);
+      }
       break;
     default:
       console.log('Unknown message type:', message.type);
@@ -58,113 +64,99 @@ function handleMessage(ws: WebSocket, message: WebSocketMessage) {
 }
 
 function handleJoinRoom(ws: WebSocket, message: WebSocketMessage) {
-  const { roomId, userInfo } = message.data;
-  
-  if (!rooms.has(roomId)) {
-    rooms.set(roomId, {
-      id: roomId,
-      users: new Map(),
-      messages: [],
-    });
-  }
+    const { roomId, userInfo } = message.data;
+    if (!roomId || !userInfo) return;
 
-  const room = rooms.get(roomId)!;
-  const userId = uuidv4();
-  
-  const user: User = {
-    id: userId,
-    name: userInfo.name,
-    role: userInfo.role,
-    isAudioMuted: false,
-    isVideoOn: true,
-    isScreenSharing: false,
-    isWhiteboardActive: false,
-  };
+    if (!rooms.has(roomId)) {
+        rooms.set(roomId, {
+            id: roomId,
+            users: new Map(),
+            messages: [],
+        });
+    }
 
-  room.users.set(userId, user);
-  connections.set(ws, { userId, roomId });
+    const room = rooms.get(roomId)!;
+    const userId = uuidv4();
 
-  // Send current room state to the new user
-  const roomUsers = Array.from(room.users.values()).filter(u => u.id !== userId);
-  ws.send(JSON.stringify({
-    type: 'room-joined',
-    data: {
-      roomId,
-      currentUser: user,
-      users: roomUsers,
-      messages: room.messages,
-    },
-  }));
+    const newUser: User = {
+        id: userId,
+        name: userInfo.name,
+        role: userInfo.role,
+        isAudioMuted: false,
+        isVideoOn: true,
+        isScreenSharing: false,
+        isWhiteboardActive: false,
+    };
 
-  // Notify other users about the new user
-  broadcastToRoom(roomId, {
-    type: 'user-joined',
-    data: user,
-  }, userId);
+    room.users.set(userId, newUser);
+    connections.set(ws, { userId, roomId });
 
-  console.log(`User ${user.name} joined room ${roomId}`);
+    const otherUsers = Array.from(room.users.values()).filter(u => u.id !== userId);
+
+    // Notify the new user about everyone else
+    ws.send(JSON.stringify({
+        type: 'room-joined',
+        data: {
+            currentUser: newUser,
+            users: otherUsers,
+            messages: room.messages,
+        },
+    }));
+
+    // Notify everyone else about the new user
+    broadcastToRoom(roomId, {
+        type: 'user-joined',
+        data: newUser,
+    }, userId);
+
+    console.log(`User ${newUser.name} (${userId}) joined room ${roomId}`);
 }
 
-function handleLeaveRoom(ws: WebSocket, message: WebSocketMessage) {
+
+function handleLeaveRoom(ws: WebSocket) {
   const connection = connections.get(ws);
   if (!connection) return;
 
   const { userId, roomId } = connection;
   const room = rooms.get(roomId);
-  
-  if (room) {
-    room.users.delete(userId);
-    
-    // Clean up empty rooms
-    if (room.users.size === 0) {
-      rooms.delete(roomId);
-    }
 
-    // Notify other users
+  if (room?.users.has(userId)) {
+    console.log(`User ${room.users.get(userId)?.name} (${userId}) left room ${roomId}`);
+    room.users.delete(userId);
+    connections.delete(ws);
+
     broadcastToRoom(roomId, {
       type: 'user-left',
       data: { userId },
     });
-  }
 
-  connections.delete(ws);
-  console.log(`User left room ${roomId}`);
+    if (room.users.size === 0) {
+      console.log(`Room ${roomId} is empty, deleting.`);
+      rooms.delete(roomId);
+    }
+  }
 }
 
 function handleSignalingMessage(ws: WebSocket, message: WebSocketMessage) {
-  const connection = connections.get(ws);
-  if (!connection) return;
+    const connection = connections.get(ws);
+    if (!connection) return;
 
-  const { roomId } = connection;
-  const { targetUserId } = message.data;
+    const { targetUserId } = message.data;
+    const targetWs = [...connections.entries()].find(
+        ([_, conn]) => conn.userId === targetUserId && conn.roomId === connection.roomId
+    )?.[0];
 
-  // Forward signaling message to target user
-  const targetConnection = Array.from(connections.entries())
-    .find(([_, conn]) => conn.roomId === roomId && conn.userId === targetUserId);
-
-  if (targetConnection) {
-    const [targetWs] = targetConnection;
-    targetWs.send(JSON.stringify({
-      ...message,
-      data: {
-        ...message.data,
-        fromUserId: connection.userId,
-      },
-    }));
-  }
+    if (targetWs) {
+        message.data.fromUserId = connection.userId;
+        targetWs.send(JSON.stringify(message));
+    }
 }
 
-function handleChatMessage(ws: WebSocket, message: WebSocketMessage) {
-  const connection = connections.get(ws);
-  if (!connection) return;
-
+function handleChatMessage(connection: { userId: string; roomId: string }, message: WebSocketMessage) {
   const { userId, roomId } = connection;
   const room = rooms.get(roomId);
-  
-  if (!room) return;
-
-  const user = room.users.get(userId);
-  if (!user) return;
+  const user = room?.users.get(userId);
+  if (!room || !user) return;
 
   const chatMessage = {
     id: uuidv4(),
@@ -175,47 +167,32 @@ function handleChatMessage(ws: WebSocket, message: WebSocketMessage) {
   };
 
   room.messages.push(chatMessage);
-
-  // Broadcast to all users in the room
   broadcastToRoom(roomId, {
     type: 'chat-message',
     data: chatMessage,
   });
 }
 
-function handleUserUpdate(ws: WebSocket, message: WebSocketMessage) {
-  const connection = connections.get(ws);
-  if (!connection) return;
-
+function handleUserUpdate(connection: { userId: string; roomId: string }, message: WebSocketMessage) {
   const { userId, roomId } = connection;
   const room = rooms.get(roomId);
-  
-  if (!room) return;
+  const user = room?.users.get(userId);
+  if (!room || !user) return;
 
-  const user = room.users.get(userId);
-  if (!user) return;
-
-  // Update user properties
-  Object.assign(user, message.data);
-
-  // Broadcast update to other users
+  Object.assign(user, message.data.updates);
   broadcastToRoom(roomId, {
     type: 'user-updated',
-    data: user,
+    data: { userId, updates: message.data.updates },
   }, userId);
 }
 
-function handleDisconnection(ws: WebSocket) {
-  const connection = connections.get(ws);
-  if (!connection) return;
 
-  handleLeaveRoom(ws, { type: 'leave-room', data: {} });
+function handleDisconnection(ws: WebSocket) {
+  console.log('WebSocket connection closed');
+  handleLeaveRoom(ws);
 }
 
 function broadcastToRoom(roomId: string, message: any, excludeUserId?: string) {
-  const room = rooms.get(roomId);
-  if (!room) return;
-
   connections.forEach((connection, ws) => {
     if (connection.roomId === roomId && connection.userId !== excludeUserId) {
       if (ws.readyState === WebSocket.OPEN) {
@@ -225,7 +202,6 @@ function broadcastToRoom(roomId: string, message: any, excludeUserId?: string) {
   });
 }
 
-// Cleanup function for graceful shutdown
 process.on('SIGINT', () => {
   console.log('Shutting down server...');
   wss.close();
